@@ -4,6 +4,7 @@ import cors from 'cors'
 import productRoutes from './routes/products.js'
 import authRoutes from './routes/auth.js'
 import orderRoutes from './routes/orders.js'
+import variantRoutes from './routes/variants.js'
 
 const app = express()
 
@@ -14,6 +15,7 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok' }))
 app.use('/api/products', productRoutes)
 app.use('/api/auth', authRoutes)
 app.use('/api/orders', orderRoutes)
+app.use('/api/variants', variantRoutes)
 
 app.use((req, res) => res.status(404).json({ pesan: 'Endpoint tidak ditemukan' }))
 
