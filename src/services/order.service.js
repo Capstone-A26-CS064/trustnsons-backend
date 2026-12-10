@@ -102,12 +102,13 @@ const createPendingOrder = async (payload) => {
     }
 
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const orderCode = `TNS-${Date.now()}-${randomSuffix}`;
+    const orderCode = `TNS-${Date.now().toString(36).toUpperCase()}${randomSuffix}`;
 
     const orderRes = await client.query(
       `INSERT INTO orders (
-        order_code, customer_name, customer_phone, shipping_address, total_amount, status
-      ) VALUES ($1, $2, $3, $4, $5, 'PENDING')
+        order_code, customer_name, customer_phone, shipping_address, total_amount, status,
+        source, payment_method, courier, shipping_cost, notes, maps_url
+      ) VALUES ($1, $2, $3, $4, $5, 'PENDING', $6, $7, $8, $9, $10, $11)
       RETURNING *`,
       [
         orderCode,
@@ -115,6 +116,12 @@ const createPendingOrder = async (payload) => {
         payload.customer_phone,
         payload.shipping_address,
         totalAmount,
+        payload.source || 'Website',
+        payload.payment_method || null,
+        payload.courier || null,
+        payload.shipping_cost ?? null,
+        payload.notes || null,
+        payload.maps_url || null,
       ]
     );
 
@@ -145,10 +152,10 @@ const createPendingOrder = async (payload) => {
   }
 };
 
-const getAllOrders = async () => {
-  const ordersRes = await pool.query(
-    `SELECT * FROM orders ORDER BY created_at DESC, id DESC`
-  );
+const getAllOrders = async (orderCode) => {
+  const ordersRes = orderCode
+    ? await pool.query('SELECT * FROM orders WHERE order_code = $1', [orderCode])
+    : await pool.query('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
 
   if (ordersRes.rows.length === 0) return [];
 
@@ -160,6 +167,7 @@ const getAllOrders = async () => {
             oi.quantity,
             oi.unit_price,
             pv.size,
+            p.id AS product_id,
             p.name AS product_name
      FROM order_items oi
      JOIN product_variants pv ON pv.id = oi.product_variant_id
@@ -198,8 +206,8 @@ const confirmOrderAndDeductStock = async (orderId) => {
     }
 
     const order = orderRes.rows[0];
-    if (order.status === 'CONFIRMED') {
-      const err = new Error('Pesanan ini sudah dikonfirmasi sebelumnya.');
+    if (order.status !== 'PENDING') {
+      const err = new Error('Pesanan ini sudah dikonfirmasi atau dibatalkan.');
       err.statusCode = 400;
       throw err;
     }
@@ -271,8 +279,99 @@ const confirmOrderAndDeductStock = async (orderId) => {
   }
 };
 
+const normalizePhone = (phone) => String(phone || '').replace(/\D/g, '').replace(/^62/, '0');
+
+// Pelanggan melihat pesanannya dengan kode pesanan + nomor WhatsApp
+const trackOrder = async (orderCode, phone) => {
+  const [order] = await getAllOrders(orderCode);
+  if (!order || normalizePhone(order.customer_phone) !== normalizePhone(phone)) return null;
+  return order;
+};
+
+const fail = (message) => {
+  const err = new Error(message);
+  err.statusCode = 400;
+  throw err;
+};
+
+const updateOrder = async (orderId, changes) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const found = await client.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+    const order = found.rows[0];
+    if (!order) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    const next = { ...order };
+
+    if (changes.shipping_cost !== undefined) {
+      if (order.status !== 'PENDING') fail('Ongkir hanya bisa diubah sebelum pembayaran.');
+      next.shipping_cost = changes.shipping_cost;
+      next.courier = changes.courier;
+    } else if (changes.tracking_number !== undefined) {
+      if (order.status !== 'CONFIRMED') fail('Resi hanya bisa diisi setelah pembayaran dikonfirmasi.');
+      next.tracking_number = changes.tracking_number;
+      next.status = 'SHIPPED';
+    } else if (changes.status === 'COMPLETED') {
+      if (order.status !== 'SHIPPED') fail('Hanya pesanan yang sudah dikirim yang bisa diselesaikan.');
+      next.status = 'COMPLETED';
+    } else if (changes.status === 'CANCELLED') {
+      if (!['PENDING', 'CONFIRMED'].includes(order.status)) fail('Pesanan ini tidak bisa dibatalkan.');
+      // Stok hanya pernah dikurangi jika pembayaran sudah dikonfirmasi
+      if (order.status === 'CONFIRMED') {
+        await client.query(
+          `UPDATE product_variants pv
+           SET stock = pv.stock + oi.quantity
+           FROM (SELECT product_variant_id, SUM(quantity)::int AS quantity
+                 FROM order_items WHERE order_id = $1 GROUP BY product_variant_id) oi
+           WHERE pv.id = oi.product_variant_id`,
+          [orderId]
+        );
+      }
+      next.status = 'CANCELLED';
+    }
+
+    const updated = await client.query(
+      `UPDATE orders
+       SET status = $1, shipping_cost = $2, courier = $3, tracking_number = $4
+       WHERE id = $5
+       RETURNING *`,
+      [next.status, next.shipping_cost, next.courier, next.tracking_number, orderId]
+    );
+
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
+// Pesanan dari WhatsApp atau DM yang dicatat admin
+const createManualOrder = async ({ is_paid, ...payload }) => {
+  const { order } = await createPendingOrder({
+    ...payload,
+    customer_phone: payload.customer_phone || '-',
+    shipping_address: 'Pesanan Manual Admin',
+    payment_method: 'Transfer / Manual',
+    courier: 'Kurir Toko',
+    shipping_cost: 0,
+  });
+  if (is_paid) await confirmOrderAndDeductStock(order.id);
+  return order;
+};
+
 module.exports = {
   createPendingOrder,
+  createManualOrder,
+  trackOrder,
+  updateOrder,
   getAllOrders,
   confirmOrderAndDeductStock,
 };

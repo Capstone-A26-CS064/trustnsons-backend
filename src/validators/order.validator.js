@@ -28,6 +28,37 @@ const createOrderSchema = Joi.object({
     'array.min': 'Pesanan minimal harus memiliki 1 item.',
     'any.required': 'Daftar item pesanan wajib diisi.',
   }),
+  payment_method: Joi.string().trim().max(50).allow(''),
+  notes: Joi.string().trim().max(500).allow(''),
+  maps_url: Joi.string().uri().allow(''),
 });
 
-module.exports = { createOrderSchema };
+const manualOrderSchema = Joi.object({
+  customer_name: Joi.string().trim().min(1).max(120).required(),
+  customer_phone: Joi.string().trim().max(25).allow(''),
+  source: Joi.string().trim().max(30).required(),
+  is_paid: Joi.boolean().required(),
+  items: Joi.array().items(orderItemInputSchema).min(1).required(),
+});
+
+const trackOrderSchema = Joi.object({
+  order_code: Joi.string().trim().max(50).required(),
+  phone: Joi.string().trim().min(8).max(25).required(),
+});
+
+const updateOrderSchema = Joi.object({
+  shipping_cost: Joi.number().integer().min(0),
+  courier: Joi.string().trim().min(2).max(50),
+  tracking_number: Joi.string().trim().min(3).max(100),
+  status: Joi.string().valid('COMPLETED', 'CANCELLED'),
+})
+  .and('shipping_cost', 'courier')
+  .xor('shipping_cost', 'tracking_number', 'status')
+  .messages({ 'object.xor': 'Kirim satu jenis perubahan saja: ongkir, resi, atau status.' });
+
+module.exports = {
+  createOrderSchema,
+  manualOrderSchema,
+  trackOrderSchema,
+  updateOrderSchema,
+};
