@@ -6,7 +6,10 @@ const { createProductSchema, updateProductSchema } = require('../../validators/p
 
 const router = express.Router();
 
-router.get('/', productController.index);
+const adminForInactive = (req, res, next) =>
+  req.query.includeInactive === 'true' ? verifyAdminToken(req, res, next) : next();
+
+router.get('/', adminForInactive, productController.index);
 router.get('/:id', productController.show);
 
 router.post('/', verifyAdminToken, validate(createProductSchema), productController.store);
