@@ -43,7 +43,17 @@ const createPendingOrder = async (payload) => {
     let totalAmount = 0;
     const enrichedItems = [];
 
-    for (const item of payload.items) {
+    // Gabungkan varian yang sama agar stok dicek terhadap total quantity
+    const quantities = new Map();
+    for (const { product_variant_id, quantity } of payload.items) {
+      quantities.set(product_variant_id, (quantities.get(product_variant_id) || 0) + quantity);
+    }
+    const items = [...quantities].map(([product_variant_id, quantity]) => ({
+      product_variant_id,
+      quantity,
+    }));
+
+    for (const item of items) {
       const variantRes = await client.query(
         `SELECT pv.id AS variant_id,
                 pv.size,
@@ -210,7 +220,15 @@ const confirmOrderAndDeductStock = async (orderId) => {
 
     const updatedVariants = [];
 
-    for (const item of itemsRes.rows) {
+    // Pesanan lama bisa punya baris ganda untuk varian yang sama
+    const merged = new Map();
+    for (const row of itemsRes.rows) {
+      const found = merged.get(row.product_variant_id);
+      if (found) found.quantity += row.quantity;
+      else merged.set(row.product_variant_id, { ...row });
+    }
+
+    for (const item of merged.values()) {
       if (item.stock < item.quantity) {
         const err = new Error(
           `Stok tidak mencukupi untuk "${item.product_name}" ukuran ${item.size} saat konfirmasi (tersisa ${item.stock}, dibutuhkan ${item.quantity}).`

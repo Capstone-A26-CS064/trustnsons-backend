@@ -12,9 +12,29 @@ const errorHandler = (err, req, res, next) => {
     return errorResponse(res, 400, 'Ukuran file maksimal 5MB');
   }
 
-  const statusCode = err.statusCode || 500;
-  const message = err.message || 'Terjadi kesalahan internal pada server';
-  return errorResponse(res, statusCode, message);
+  if (err.type === 'entity.parse.failed') {
+    return errorResponse(res, 400, 'Format JSON tidak valid.');
+  }
+
+  // Kode error PostgreSQL
+  if (err.code === '23505') {
+    return errorResponse(res, 409, 'Data yang sama sudah ada.');
+  }
+
+  if (err.code === '23503') {
+    return errorResponse(
+      res,
+      409,
+      'Data masih dipakai data lain. Produk yang pernah dipesan sebaiknya dinonaktifkan (is_active: false).'
+    );
+  }
+
+  // Error tanpa statusCode tidak diduga: jangan bocorkan detailnya ke pengguna
+  if (!err.statusCode) {
+    return errorResponse(res, 500, 'Terjadi kesalahan internal pada server.');
+  }
+
+  return errorResponse(res, err.statusCode, err.message);
 };
 
 module.exports = errorHandler;
