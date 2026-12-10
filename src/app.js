@@ -13,7 +13,8 @@ app.use(
     origin: process.env.FRONTEND_URL || '*',
   })
 );
-app.use(express.json());
+// Batas dinaikkan karena foto produk dikirim sebagai data URL
+app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 app.use('/api/v1', v1Routes);
