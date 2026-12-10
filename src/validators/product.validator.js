@@ -5,13 +5,26 @@ const variantItemSchema = Joi.object({
   stock: Joi.number().integer().min(0).required(),
 });
 
+// URL biasa, path foto bawaan frontend, atau foto unggahan (data URL)
+const imageValue = Joi.string()
+  .pattern(/^(https?:\/\/|\/images\/|data:image\/(png|jpeg|webp);base64,)/)
+  .allow('', null)
+  .messages({ 'string.pattern.base': 'Format foto produk tidak didukung.' });
+
+const text = (max) => Joi.string().trim().max(max).allow('', null);
+
 const createProductSchema = Joi.object({
   name: Joi.string().trim().min(2).max(150).required(),
   batch_name: Joi.string().trim().min(1).max(100).required(),
   description: Joi.string().allow('', null).optional(),
   price: Joi.number().integer().min(1000).required(),
-  original_image_url: Joi.string().uri().allow('', null).optional(),
-  mockup_image_url: Joi.string().uri().allow('', null).optional(),
+  category: text(50),
+  color: text(50),
+  material: text(150),
+  fit: text(100),
+  original_image_url: imageValue,
+  back_image_url: imageValue,
+  mockup_image_url: imageValue,
   is_active: Joi.boolean().optional(),
   variants: Joi.array().items(variantItemSchema).min(1).required().messages({
     'array.min': 'Minimal harus ada 1 varian ukuran produk.',
@@ -23,8 +36,13 @@ const updateProductSchema = Joi.object({
   batch_name: Joi.string().trim().min(1).max(100).optional(),
   description: Joi.string().allow('', null).optional(),
   price: Joi.number().integer().min(1000).optional(),
-  original_image_url: Joi.string().uri().allow('', null).optional(),
-  mockup_image_url: Joi.string().uri().allow('', null).optional(),
+  category: text(50),
+  color: text(50),
+  material: text(150),
+  fit: text(100),
+  original_image_url: imageValue,
+  back_image_url: imageValue,
+  mockup_image_url: imageValue,
   is_active: Joi.boolean().optional(),
   variants: Joi.array().items(variantItemSchema).min(1).optional(),
 });

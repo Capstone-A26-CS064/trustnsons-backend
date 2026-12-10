@@ -54,8 +54,9 @@ const createProduct = async (payload) => {
 
     const prodRes = await client.query(
       `INSERT INTO products (
-        name, batch_name, description, price, original_image_url, mockup_image_url, is_active
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        name, batch_name, description, price, original_image_url, mockup_image_url, is_active,
+        category, color, material, fit, back_image_url
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       RETURNING *`,
       [
         payload.name,
@@ -65,6 +66,11 @@ const createProduct = async (payload) => {
         payload.original_image_url || null,
         payload.mockup_image_url || null,
         payload.is_active !== undefined ? payload.is_active : true,
+        payload.category || null,
+        payload.color || null,
+        payload.material || null,
+        payload.fit || null,
+        payload.back_image_url || null,
       ]
     );
 
@@ -115,8 +121,13 @@ const updateProduct = async (id, payload) => {
            price = $4,
            original_image_url = $5,
            mockup_image_url = $6,
-           is_active = $7
-       WHERE id = $8`,
+           is_active = $7,
+           category = $8,
+           color = $9,
+           material = $10,
+           fit = $11,
+           back_image_url = $12
+       WHERE id = $13`,
       [
         payload.name !== undefined ? payload.name : current.name,
         payload.batch_name !== undefined ? payload.batch_name : current.batch_name,
@@ -125,6 +136,9 @@ const updateProduct = async (id, payload) => {
         payload.original_image_url !== undefined ? payload.original_image_url : current.original_image_url,
         payload.mockup_image_url !== undefined ? payload.mockup_image_url : current.mockup_image_url,
         payload.is_active !== undefined ? payload.is_active : current.is_active,
+        ...['category', 'color', 'material', 'fit', 'back_image_url'].map((key) =>
+          payload[key] !== undefined ? payload[key] : current[key]
+        ),
         id,
       ]
     );
