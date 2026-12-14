@@ -7,7 +7,7 @@ const PRODUCTS = [
   {
     "name": "TNS Fortis",
     "category": "Longsleeve",
-    "color": null,
+    "color": "Hitam",
     "price": 185000,
     "material": "Cotton Combed 20s Heavyweight",
     "fit": "Boxy / Relaxed Fit",
@@ -58,7 +58,7 @@ const PRODUCTS = [
   {
     "name": "TNS Heritage",
     "category": "Workshirt",
-    "color": null,
+    "color": "Hitam",
     "price": 220000,
     "material": "Japan Drill",
     "fit": "Relaxed Workshirt Fit",
