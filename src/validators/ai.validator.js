@@ -60,5 +60,5 @@ module.exports = {
   generateContentSchema,
   sizeRecommendationSchema,
   salesSummarySchema,
-  applyMockupSchema
+  applyMockupSchema,
 };
