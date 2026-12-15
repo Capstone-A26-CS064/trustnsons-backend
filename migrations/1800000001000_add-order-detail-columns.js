@@ -1,4 +1,5 @@
 exports.up = (pgm) => {
+  // ifNotExists: kolom mungkin sudah dibuat oleh migration sebelumnya
   pgm.addColumns('orders', {
     source: { type: 'varchar(30)', notNull: true, default: 'Website' },
     payment_method: { type: 'varchar(50)', notNull: true, default: 'Transfer Bank' },
@@ -9,7 +10,7 @@ exports.up = (pgm) => {
     notes: { type: 'text' },
     maps_url: { type: 'text' },
     customer_user_id: { type: 'varchar(120)' },
-  });
+  }, { ifNotExists: true });
 };
 
 exports.down = (pgm) => {

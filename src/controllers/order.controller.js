@@ -12,8 +12,7 @@ const index = async (req, res, next) => {
 
 const lookup = async (req, res, next) => {
   try {
-    const rawCodes = String(req.query.codes || '');
-    const codes = rawCodes
+    const codes = String(req.query.codes || '')
       .split(',')
       .map((c) => c.trim())
       .filter(Boolean);

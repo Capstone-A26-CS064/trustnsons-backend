@@ -1,7 +1,7 @@
 exports.up = (pgm) => {
   pgm.addColumns('order_items', {
     color: { type: 'varchar(50)' },
-  });
+  }, { ifNotExists: true });
 
   // Lengkapi warna produk awal yang sebelumnya null saat seed
   pgm.sql(`

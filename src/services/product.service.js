@@ -1,28 +1,5 @@
 const pool = require('../config/database');
 
-let ensureProductColorPromise = null;
-const ensureSeededProductColors = async () => {
-  if (!ensureProductColorPromise) {
-    ensureProductColorPromise = pool
-      .query(
-        `UPDATE products
-         SET color = CASE
-           WHEN LOWER(name) LIKE '%fortis%' THEN 'Hitam'
-           WHEN LOWER(name) LIKE '%heritage%' THEN 'Hitam'
-           WHEN LOWER(name) LIKE '%#white%' OR LOWER(name) LIKE '%putih%' THEN 'Putih'
-           WHEN LOWER(name) LIKE '%#black%' OR LOWER(name) LIKE '%hitam%' THEN 'Hitam'
-           WHEN LOWER(name) LIKE '%#navy%' OR LOWER(name) LIKE '%navy%' THEN 'Navy'
-           ELSE color
-         END
-         WHERE color IS NULL OR TRIM(color) = ''`
-      )
-      .catch(() => {
-        ensureProductColorPromise = null;
-      });
-  }
-  return ensureProductColorPromise;
-};
-
 const attachVariantsToProducts = async (products) => {
   if (products.length === 0) return [];
 
@@ -54,7 +31,6 @@ const attachVariantsToProducts = async (products) => {
 };
 
 const getAllProducts = async (includeInactive = false) => {
-  await ensureSeededProductColors();
   const queryText = includeInactive
     ? 'SELECT * FROM products ORDER BY created_at DESC, id DESC'
     : 'SELECT * FROM products WHERE is_active = TRUE ORDER BY created_at DESC, id DESC';
