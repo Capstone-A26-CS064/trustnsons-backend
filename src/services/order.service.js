@@ -3,57 +3,9 @@ const pool = require('../config/database');
 const SIZE_ORDER = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
 const UNPICKED_STATUSES = new Set(['PENDING', 'WAITING_PAYMENT']);
 
-let ensureColumnsPromise = null;
+const PENDING_STATUSES = ['PENDING', 'WAITING_PAYMENT'];
 
-const ensureOrderDetailColumns = async () => {
-  if (!ensureColumnsPromise) {
-    ensureColumnsPromise = (async () => {
-      await pool.query(
-        `ALTER TABLE orders
-         ADD COLUMN IF NOT EXISTS source VARCHAR(30) NOT NULL DEFAULT 'Website',
-         ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50) NOT NULL DEFAULT 'Transfer Bank',
-         ADD COLUMN IF NOT EXISTS payment_status VARCHAR(30) NOT NULL DEFAULT 'Menunggu',
-         ADD COLUMN IF NOT EXISTS courier VARCHAR(80),
-         ADD COLUMN IF NOT EXISTS shipping_cost INTEGER,
-         ADD COLUMN IF NOT EXISTS tracking_number VARCHAR(100),
-         ADD COLUMN IF NOT EXISTS notes TEXT,
-         ADD COLUMN IF NOT EXISTS maps_url TEXT,
-         ADD COLUMN IF NOT EXISTS customer_user_id VARCHAR(120)`
-      );
-      await pool.query(
-        `ALTER TABLE order_items
-         ADD COLUMN IF NOT EXISTS color VARCHAR(50)`
-      );
-      await pool.query(
-        `UPDATE products
-         SET color = CASE
-           WHEN LOWER(name) LIKE '%fortis%' THEN 'Hitam'
-           WHEN LOWER(name) LIKE '%heritage%' THEN 'Hitam'
-           WHEN LOWER(name) LIKE '%#white%' OR LOWER(name) LIKE '%putih%' THEN 'Putih'
-           WHEN LOWER(name) LIKE '%#black%' OR LOWER(name) LIKE '%hitam%' THEN 'Hitam'
-           WHEN LOWER(name) LIKE '%#navy%' OR LOWER(name) LIKE '%navy%' THEN 'Navy'
-           ELSE color
-         END
-         WHERE color IS NULL OR TRIM(color) = ''`
-      );
-      await pool.query(
-        `UPDATE order_items oi
-         SET color = p.color
-         FROM product_variants pv
-         JOIN products p ON p.id = pv.product_id
-         WHERE pv.id = oi.product_variant_id
-           AND (oi.color IS NULL OR TRIM(oi.color) = '')
-           AND p.color IS NOT NULL
-           AND TRIM(p.color) <> ''`
-      );
-    })().catch((err) => {
-      // Jika user DB tidak punya izin DDL, biarkan query tetap berjalan jika migrasi sudah diterapkan
-      ensureColumnsPromise = null;
-      console.warn('Info sinkronisasi kolom detail orders:', err.message);
-    });
-  }
-  return ensureColumnsPromise;
-};
+const crypto = require('crypto');
 
 const formatRupiah = (amount) =>
   new Intl.NumberFormat('id-ID', {
@@ -140,7 +92,6 @@ const attachItemsToOrders = async (orders) => {
 };
 
 const createPendingOrder = async (payload) => {
-  await ensureOrderDetailColumns();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -231,9 +182,9 @@ const createPendingOrder = async (payload) => {
       });
     }
 
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const orderCode = `TNS-${Date.now()}-${randomSuffix}`;
-    const initialStatus = payload.status || 'PENDING';
+    // Kode acak 64-bit: pelacakan lewat kode tidak bisa ditebak
+    const orderCode = `TNS-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+    const initialStatus = payload.status === 'WAITING_PAYMENT' ? 'WAITING_PAYMENT' : 'PENDING';
 
     const orderRes = await client.query(
       `INSERT INTO orders (
@@ -289,7 +240,6 @@ const createPendingOrder = async (payload) => {
 };
 
 const getAllOrders = async () => {
-  await ensureOrderDetailColumns();
   const ordersRes = await pool.query(
     `SELECT * FROM orders ORDER BY created_at DESC, id DESC`
   );
@@ -297,15 +247,15 @@ const getAllOrders = async () => {
   return attachItemsToOrders(ordersRes.rows);
 };
 
+// Pelanggan melacak pesanannya dengan kode pesanan (kode acak, bertindak sebagai rahasia)
 const getOrdersByCodes = async (codes = []) => {
-  await ensureOrderDetailColumns();
   const cleanCodes = Array.from(
     new Set(
       codes
         .map((c) => String(c || '').trim().replace(/^#/, ''))
         .filter(Boolean)
     )
-  ).slice(0, 50);
+  ).slice(0, 20);
 
   if (cleanCodes.length === 0) return [];
 
@@ -317,53 +267,103 @@ const getOrdersByCodes = async (codes = []) => {
   return attachItemsToOrders(ordersRes.rows);
 };
 
-const updateOrder = async (orderId, payload) => {
-  await ensureOrderDetailColumns();
-  const existingRes = await pool.query(`SELECT * FROM orders WHERE id = $1`, [orderId]);
-  if (existingRes.rows.length === 0) {
-    const err = new Error('Pesanan tidak ditemukan.');
-    err.statusCode = 404;
-    throw err;
-  }
+const fail = (message, statusCode = 400) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  throw err;
+};
 
-  const current = existingRes.rows[0];
-  const nextStatus = payload.status !== undefined ? payload.status : current.status;
-  let nextPaymentStatus =
-    payload.payment_status !== undefined ? payload.payment_status : current.payment_status;
+// Perubahan status mengikuti alur agar stok tidak bocor. Pembayaran hanya lewat /confirm.
+const ALLOWED_TRANSITIONS = {
+  PENDING: ['WAITING_PAYMENT', 'CANCELLED'],
+  WAITING_PAYMENT: ['CANCELLED'],
+  CONFIRMED: ['SHIPPED', 'CANCELLED'],
+  SHIPPED: ['COMPLETED'],
+  COMPLETED: [],
+  CANCELLED: [],
+};
 
-  if (payload.payment_status === undefined && payload.status !== undefined) {
-    if (['CONFIRMED', 'SHIPPED', 'COMPLETED'].includes(nextStatus)) {
-      nextPaymentStatus = 'Lunas';
-    } else if (nextStatus === 'CANCELLED') {
-      nextPaymentStatus = 'Dibatalkan';
+const paymentStatusOf = (status) => {
+  if (status === 'CANCELLED') return 'Dibatalkan';
+  return PENDING_STATUSES.includes(status) ? 'Menunggu' : 'Lunas';
+};
+
+const updateOrder = async (orderId, changes) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const found = await client.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+    const order = found.rows[0];
+    if (!order) fail('Pesanan tidak ditemukan.', 404);
+
+    const next = { ...order };
+
+    if (changes.shipping_cost !== undefined || changes.courier !== undefined) {
+      if (!PENDING_STATUSES.includes(order.status)) fail('Ongkir hanya bisa diubah sebelum pembayaran.');
+      if (changes.shipping_cost !== undefined) next.shipping_cost = changes.shipping_cost;
+      if (changes.courier !== undefined) next.courier = changes.courier;
     }
+
+    if (changes.tracking_number !== undefined) {
+      if (!['CONFIRMED', 'SHIPPED'].includes(order.status)) {
+        fail('Resi hanya bisa diisi setelah pembayaran dikonfirmasi.');
+      }
+      next.tracking_number = changes.tracking_number;
+      if (order.status === 'CONFIRMED' && changes.status === undefined) next.status = 'SHIPPED';
+    }
+
+    if (changes.status !== undefined && changes.status !== order.status) {
+      if (!ALLOWED_TRANSITIONS[order.status].includes(changes.status)) {
+        fail(`Status tidak bisa diubah dari ${order.status} ke ${changes.status}.`);
+      }
+      next.status = changes.status;
+    }
+
+    if (next.status === 'SHIPPED' && !String(next.tracking_number || '').trim()) {
+      fail('Isi nomor resi sebelum menandai pesanan dikirim.');
+    }
+
+    // Stok hanya pernah dikurangi jika pembayaran sudah dikonfirmasi
+    if (next.status === 'CANCELLED' && order.status === 'CONFIRMED') {
+      await client.query(
+        `UPDATE product_variants pv
+         SET stock = pv.stock + oi.quantity
+         FROM (SELECT product_variant_id, SUM(quantity)::int AS quantity
+               FROM order_items WHERE order_id = $1 GROUP BY product_variant_id) oi
+         WHERE pv.id = oi.product_variant_id`,
+        [orderId]
+      );
+    }
+
+    const updated = await client.query(
+      `UPDATE orders
+       SET status = $1, shipping_cost = $2, courier = $3, tracking_number = $4, payment_status = $5
+       WHERE id = $6
+       RETURNING *`,
+      [
+        next.status,
+        next.shipping_cost,
+        next.courier,
+        next.tracking_number,
+        paymentStatusOf(next.status),
+        orderId,
+      ]
+    );
+
+    await client.query('COMMIT');
+
+    const [enriched] = await attachItemsToOrders([updated.rows[0]]);
+    return enriched;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
-
-  const updatedRes = await pool.query(
-    `UPDATE orders
-     SET courier = $1,
-         shipping_cost = $2,
-         tracking_number = $3,
-         status = $4,
-         payment_status = $5
-     WHERE id = $6
-     RETURNING *`,
-    [
-      payload.courier !== undefined ? payload.courier : current.courier,
-      payload.shipping_cost !== undefined ? payload.shipping_cost : current.shipping_cost,
-      payload.tracking_number !== undefined ? payload.tracking_number : current.tracking_number,
-      nextStatus,
-      nextPaymentStatus,
-      orderId,
-    ]
-  );
-
-  const [enriched] = await attachItemsToOrders([updatedRes.rows[0]]);
-  return enriched;
 };
 
 const confirmOrderAndDeductStock = async (orderId) => {
-  await ensureOrderDetailColumns();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -380,14 +380,14 @@ const confirmOrderAndDeductStock = async (orderId) => {
     }
 
     const order = orderRes.rows[0];
-    if (['CONFIRMED', 'SHIPPED', 'COMPLETED'].includes(order.status)) {
-      const err = new Error('Pesanan ini sudah dikonfirmasi sebelumnya.');
+    if (order.status === 'CANCELLED') {
+      const err = new Error('Pesanan yang dibatalkan tidak dapat dikonfirmasi.');
       err.statusCode = 400;
       throw err;
     }
 
-    if (order.status === 'CANCELLED') {
-      const err = new Error('Pesanan yang dibatalkan tidak dapat dikonfirmasi.');
+    if (!PENDING_STATUSES.includes(order.status)) {
+      const err = new Error('Pesanan ini sudah dikonfirmasi sebelumnya.');
       err.statusCode = 400;
       throw err;
     }
@@ -463,7 +463,6 @@ const confirmOrderAndDeductStock = async (orderId) => {
 };
 
 const getBatchDashboardData = async ({ batch = 'Semua Batch', sizes = null, colors = null } = {}) => {
-  await ensureOrderDetailColumns();
 
   const [rowsRes, stockedVariantsRes] = await Promise.all([
     pool.query(

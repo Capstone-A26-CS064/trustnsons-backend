@@ -9,9 +9,8 @@ const orderItemInputSchema = Joi.object({
     'number.min': 'Jumlah (quantity) minimal 1.',
     'any.required': 'Jumlah (quantity) wajib diisi.',
   }),
-  color: Joi.string().trim().min(1).max(50).invalid('Unknown', 'unknown').required().messages({
-    'string.empty': 'Warna produk wajib diisi.',
-    'any.required': 'Warna produk wajib diisi.',
+  // Opsional: jika kosong, dipakai warna dari data produk
+  color: Joi.string().trim().max(50).invalid('Unknown', 'unknown').allow('', null).optional().messages({
     'any.invalid': 'Warna produk tidak boleh Unknown.',
   }),
 });
@@ -44,13 +43,10 @@ const createOrderSchema = Joi.object({
 });
 
 const updateOrderSchema = Joi.object({
-  courier: Joi.string().trim().max(80).allow('', null).optional(),
-  shipping_cost: Joi.number().integer().min(0).allow(null).optional(),
-  tracking_number: Joi.string().trim().max(100).allow('', null).optional(),
-  status: Joi.string()
-    .valid('PENDING', 'WAITING_PAYMENT', 'CONFIRMED', 'SHIPPED', 'COMPLETED', 'CANCELLED')
-    .optional(),
-  payment_status: Joi.string().valid('Menunggu', 'Lunas', 'Dibatalkan').optional(),
+  courier: Joi.string().trim().min(2).max(80),
+  shipping_cost: Joi.number().integer().min(0),
+  tracking_number: Joi.string().trim().min(3).max(100),
+  status: Joi.string().valid('WAITING_PAYMENT', 'SHIPPED', 'COMPLETED', 'CANCELLED'),
 }).min(1);
 
 module.exports = { createOrderSchema, updateOrderSchema };
