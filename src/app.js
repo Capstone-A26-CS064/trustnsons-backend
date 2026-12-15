@@ -23,7 +23,6 @@ const allowedOrigins = [
 app.use(
   cors({
     origin(origin, callback) {
-      // Izinkan request non-browser (seperti curl/server-to-server) atau origin yang terdaftar
       if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
@@ -35,7 +34,6 @@ app.use(
   })
 );
 
-// Batas dinaikkan karena foto produk dikirim sebagai data URL
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
