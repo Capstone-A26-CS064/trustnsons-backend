@@ -1,28 +1,4 @@
 const express = require('express');
-const cors = require('cors');
-const helmet = require('helmet');
-
-const app = express();
-
-app.use(
-  helmet({
-    crossOriginResourcePolicy: { policy: 'cross-origin' },
-  })
-);
-
-app.use(
-  cors({
-    origin: [
-      'http://localhost:5173',
-      process.env.FRONTEND_URL,
-    ].filter(Boolean),
-    credentials: true,
-  })
-);
-
-app.use(express.json());
-
-const express = require('express');
 const pool = require('../../config/database');
 const { successResponse } = require('../../utils/response');
 const authRoutes = require('./auth.routes');
@@ -35,12 +11,12 @@ const router = express.Router();
 router.get('/health', async (req, res, next) => {
   try {
     const dbCheck = await pool.query('SELECT NOW() AS current_time');
-    successResponse(res, 200, 'Trust & Sons Backend API v1 & Database aktif', {
+    return successResponse(res, 200, 'Trust & Sons Backend API v1 & Database aktif', {
       server_time: new Date().toISOString(),
       db_time: dbCheck.rows[0].current_time,
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 });
 
