@@ -1,3 +1,4 @@
+const fs = require('fs');
 const axios = require('axios');
 const FormData = require('form-data');
 const pool = require('../config/database');
@@ -35,7 +36,9 @@ const extractDetailMessage = (data, fallback) => {
   if (typeof data.detail === 'string') return data.detail;
   if (Array.isArray(data.detail)) {
     const joined = data.detail
-      .map((item) => item?.msg || (typeof item === 'string' ? item : JSON.stringify(item)))
+      .map((item) =>
+        item?.msg || (typeof item === 'string' ? item : JSON.stringify(item))
+      )
       .filter(Boolean)
       .join('; ');
     if (joined) return joined;
@@ -76,7 +79,8 @@ const mapAiError = (error, timeoutMs) => {
       `Layanan AI mengembalikan status ${upstreamStatus}.`
     );
     const err = new Error(detail);
-    err.statusCode = upstreamStatus >= 400 && upstreamStatus < 600 ? upstreamStatus : 502;
+    err.statusCode =
+      upstreamStatus >= 400 && upstreamStatus < 600 ? upstreamStatus : 502;
     err.aiErrorPayload = data;
     return err;
   }
@@ -142,8 +146,12 @@ const saveAiLog = async ({ featureType, inputPayload, outputPayload }) => {
 
 const recommendSizeAndLog = async (payload) => {
   const cleanPayload = {
-    ...(payload.lebar_dada_cm !== undefined ? { lebar_dada_cm: payload.lebar_dada_cm } : {}),
-    ...(payload.panjang_baju_cm !== undefined ? { panjang_baju_cm: payload.panjang_baju_cm } : {}),
+    ...(payload.lebar_dada_cm !== undefined
+      ? { lebar_dada_cm: payload.lebar_dada_cm }
+      : {}),
+    ...(payload.panjang_baju_cm !== undefined
+      ? { panjang_baju_cm: payload.panjang_baju_cm }
+      : {}),
     ...(payload.tinggi_cm !== undefined ? { tinggi_cm: payload.tinggi_cm } : {}),
     ...(payload.berat_kg !== undefined ? { berat_kg: payload.berat_kg } : {}),
     fit_preference: payload.fit_preference || 'regular',
@@ -158,11 +166,16 @@ const recommendSizeAndLog = async (payload) => {
     extraHeaders: { 'Content-Type': 'application/json' },
   });
 
-  const savedLog = await saveAiLog({
-    featureType: 'size_recommendation',
-    inputPayload: cleanPayload,
-    outputPayload: aiOutput,
-  });
+  let savedLog = null;
+  try {
+    savedLog = await saveAiLog({
+      featureType: 'size_recommendation',
+      inputPayload: cleanPayload,
+      outputPayload: aiOutput,
+    });
+  } catch (logError) {
+    console.error('[AI Size Recommendation Log Error]', logError.message);
+  }
 
   return { log: savedLog, ai_result: aiOutput };
 };
@@ -175,14 +188,21 @@ const getProviders = async () =>
     requiresAuth: true,
   });
 
-const fs = require('fs');
-
 const createMockupAndLog = async ({ files = [], fields = {} }) => {
+  const startedAt = Date.now();
+  const totalBytes = files.reduce(
+    (sum, file) => sum + Number(file?.size ?? file?.buffer?.length ?? 0),
+    0
+  );
+
   const form = new FormData();
   for (const file of files) {
-    const filePayload = file.buffer || (file.path ? fs.createReadStream(file.path) : null);
+    const filePayload =
+      file.buffer || (file.path ? fs.createReadStream(file.path) : null);
     if (!filePayload) {
-      const err = new Error(`File ${file.originalname || 'gambar'} tidak memiliki buffer/path yang valid.`);
+      const err = new Error(
+        `File ${file.originalname || 'gambar'} tidak memiliki buffer/path yang valid.`
+      );
       err.statusCode = 400;
       throw err;
     }
@@ -209,41 +229,96 @@ const createMockupAndLog = async ({ files = [], fields = {} }) => {
       extraHeaders: form.getHeaders(),
     });
 
-    const savedLog = await saveAiLog({
-      featureType: 'mockups',
-      inputPayload: {
-        ...fields,
-        file_count: files.length,
-        filenames: files.map((f) => f.originalname),
-      },
-      outputPayload: aiOutput,
+    console.info('[AI Mockup Success]', {
+      file_count: files.length,
+      total_bytes: totalBytes,
+      duration_ms: Date.now() - startedAt,
+      provider: aiOutput?.provider ?? null,
+      cached: aiOutput?.cached ?? null,
     });
+
+    let savedLog = null;
+    try {
+      savedLog = await saveAiLog({
+        featureType: 'mockups',
+        inputPayload: {
+          ...fields,
+          file_count: files.length,
+          total_bytes: totalBytes,
+          filenames: files.map((f) => f.originalname),
+        },
+        outputPayload: aiOutput,
+      });
+    } catch (logError) {
+      console.error('[AI Mockup Log Error]', logError.message);
+    }
 
     return { log: savedLog, ai_result: aiOutput };
   } catch (error) {
     console.error('[AI Mockup Error]', {
       message: error.message,
       statusCode: error.statusCode,
+      duration_ms: Date.now() - startedAt,
+      file_count: files.length,
+      total_bytes: totalBytes,
       aiErrorPayload: error.aiErrorPayload,
     });
     throw error;
   }
 };
 
+const businessToday = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: process.env.BUSINESS_TIMEZONE || 'Asia/Makassar',
+  }).format(new Date());
+
+const toHHMM = (value) => {
+  const match = String(value ?? '')
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+};
+
 const generateSalesSummaryAndLog = async (payload) => {
   const rawItems = payload.transactions || payload.orders || [];
   const safePayload = {
-    date: payload.date || new Date().toISOString().slice(0, 10),
+    date: payload.date || businessToday(),
     transactions: rawItems.map((item) => ({
-      order_id: item.order_id,
-      time: item.time ?? item.waktu ?? '',
-      product: item.product ?? item.produk ?? '',
-      variant: item.variant ?? item.varian ?? null,
-      qty: Number(item.qty ?? 1),
-      unit_price: Number(item.unit_price ?? item.harga ?? 0),
-      channel: item.channel ?? item.kanal ?? 'Website',
+      order_id:
+        item.order_id !== undefined && item.order_id !== null
+          ? String(item.order_id)
+          : null,
+      time: toHHMM(item.time ?? item.waktu),
+      product: String(item.product ?? item.produk ?? '').trim(),
+      variant:
+        item.variant ?? item.varian
+          ? String(item.variant ?? item.varian).trim()
+          : null,
+      qty: Math.max(1, Math.trunc(Number(item.qty ?? 1))),
+      unit_price: Math.max(
+        0,
+        Math.round(Number(item.unit_price ?? item.harga ?? 0))
+      ),
+      channel: String(item.channel ?? item.kanal ?? 'Website').trim() || 'Website',
     })),
-    ...(payload.previous_day ? { previous_day: payload.previous_day } : {}),
+    ...(payload.previous_day
+      ? {
+          previous_day: {
+            revenue: Math.max(
+              0,
+              Math.round(Number(payload.previous_day.revenue ?? 0))
+            ),
+            orders: Math.max(
+              0,
+              Math.trunc(Number(payload.previous_day.orders ?? 0))
+            ),
+          },
+        }
+      : {}),
   };
 
   const aiOutput = await requestFastApi({
@@ -255,14 +330,19 @@ const generateSalesSummaryAndLog = async (payload) => {
     extraHeaders: { 'Content-Type': 'application/json' },
   });
 
-  const savedLog = await saveAiLog({
-    featureType: 'sales_summary',
-    inputPayload: {
-      date: safePayload.date,
-      transaction_count: safePayload.transactions.length,
-    },
-    outputPayload: aiOutput,
-  });
+  let savedLog = null;
+  try {
+    savedLog = await saveAiLog({
+      featureType: 'sales_summary',
+      inputPayload: {
+        date: safePayload.date,
+        transaction_count: safePayload.transactions.length,
+      },
+      outputPayload: aiOutput,
+    });
+  } catch (logError) {
+    console.error('[AI Sales Summary Log Error]', logError.message);
+  }
 
   return { log: savedLog, ai_result: aiOutput };
 };
@@ -302,14 +382,18 @@ const normalizeMockupImageUrl = (rawUrl) => {
   const cleanPart = value.split('?')[0].split('/').pop() || '';
   const safeName = cleanPart.replace(/[^a-zA-Z0-9._-]/g, '');
   if (!safeName) {
-    return value.startsWith('/') ? value : `/${value}`;
+    return value;
   }
 
   const finalName = safeName.endsWith('.png') ? safeName : `${safeName}.png`;
-  return `/api/v1/ai/files/${finalName}`;
+  return `${getBaseUrl()}/files/${finalName}`;
 };
 
-const applyMockupToProduct = async ({ product_id, mockup_image_url, target = 'mockup' }) => {
+const applyMockupToProduct = async ({
+  product_id,
+  mockup_image_url,
+  target = 'mockup',
+}) => {
   const existing = await productService.getProductById(product_id);
   if (!existing) {
     const err = new Error('Produk tidak ditemukan.');
@@ -323,21 +407,29 @@ const applyMockupToProduct = async ({ product_id, mockup_image_url, target = 'mo
       ? { back_image_url: normalizedUrl }
       : { mockup_image_url: normalizedUrl };
 
-  const updatedProduct = await productService.updateProduct(product_id, updatePayload);
+  const updatedProduct = await productService.updateProduct(
+    product_id,
+    updatePayload
+  );
 
-  const savedLog = await saveAiLog({
-    featureType: 'apply_mockup',
-    inputPayload: {
-      product_id,
-      target,
-      mockup_image_url: normalizedUrl,
-    },
-    outputPayload: {
-      product_id: updatedProduct.id,
-      mockup_image_url: updatedProduct.mockup_image_url,
-      back_image_url: updatedProduct.back_image_url,
-    },
-  });
+  let savedLog = null;
+  try {
+    savedLog = await saveAiLog({
+      featureType: 'apply_mockup',
+      inputPayload: {
+        product_id,
+        target,
+        mockup_image_url: normalizedUrl,
+      },
+      outputPayload: {
+        product_id: updatedProduct.id,
+        mockup_image_url: updatedProduct.mockup_image_url,
+        back_image_url: updatedProduct.back_image_url,
+      },
+    });
+  } catch (logError) {
+    console.error('[AI Apply Mockup Log Error]', logError.message);
+  }
 
   return {
     log: savedLog,
