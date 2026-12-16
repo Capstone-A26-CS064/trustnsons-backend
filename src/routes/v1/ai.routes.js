@@ -4,10 +4,9 @@ const { verifyAdminToken } = require('../../middlewares/auth.middleware');
 const validate = require('../../middlewares/validate.middleware');
 const { uploadMockupImages } = require('../../middlewares/upload.middleware');
 const {
-  generateContentSchema,
   sizeRecommendationSchema,
   salesSummarySchema,
-  applyMockupSchema,z
+  applyMockupSchema,
 } = require('../../validators/ai.validator');
 
 const router = express.Router();
@@ -33,12 +32,6 @@ router.post(
   verifyAdminToken,
   validate(salesSummarySchema),
   aiController.salesSummary
-);
-router.post(
-  '/generate',
-  verifyAdminToken,
-  validate(generateContentSchema),
-  aiController.generate
 );
 router.get('/logs', verifyAdminToken, aiController.logs);
 
