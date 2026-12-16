@@ -175,40 +175,59 @@ const getProviders = async () =>
     requiresAuth: true,
   });
 
+const fs = require('fs');
+
 const createMockupAndLog = async ({ files = [], fields = {} }) => {
   const form = new FormData();
   for (const file of files) {
-    form.append('photos', file.buffer, {
-      filename: file.originalname,
-      contentType: file.mimetype,
+    const filePayload = file.buffer || (file.path ? fs.createReadStream(file.path) : null);
+    if (!filePayload) {
+      const err = new Error(`File ${file.originalname || 'gambar'} tidak memiliki buffer/path yang valid.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    form.append('photos', filePayload, {
+      filename: file.originalname || 'mockup.png',
+      contentType: file.mimetype || 'image/png',
     });
   }
+
   for (const [key, val] of Object.entries(fields)) {
     if (val !== undefined && val !== null && val !== '') {
       form.append(key, String(val));
     }
   }
 
-  const aiOutput = await requestFastApi({
-    method: 'POST',
-    path: '/v1/mockups',
-    data: form,
-    timeoutMs: TIMEOUTS.mockups,
-    requiresAuth: true,
-    extraHeaders: form.getHeaders(),
-  });
+  try {
+    const aiOutput = await requestFastApi({
+      method: 'POST',
+      path: '/v1/mockups',
+      data: form,
+      timeoutMs: TIMEOUTS.mockups,
+      requiresAuth: true,
+      extraHeaders: form.getHeaders(),
+    });
 
-  const savedLog = await saveAiLog({
-    featureType: 'mockups',
-    inputPayload: {
-      ...fields,
-      file_count: files.length,
-      filenames: files.map((f) => f.originalname),
-    },
-    outputPayload: aiOutput,
-  });
+    const savedLog = await saveAiLog({
+      featureType: 'mockups',
+      inputPayload: {
+        ...fields,
+        file_count: files.length,
+        filenames: files.map((f) => f.originalname),
+      },
+      outputPayload: aiOutput,
+    });
 
-  return { log: savedLog, ai_result: aiOutput };
+    return { log: savedLog, ai_result: aiOutput };
+  } catch (error) {
+    console.error('[AI Mockup Error]', {
+      message: error.message,
+      statusCode: error.statusCode,
+      aiErrorPayload: error.aiErrorPayload,
+    });
+    throw error;
+  }
 };
 
 const generateSalesSummaryAndLog = async (payload) => {

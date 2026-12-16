@@ -24,13 +24,21 @@ const upload = multer({
 });
 
 const uploadMockupImages = (req, res, next) => {
-  upload.array('files', 5)(req, res, (err) => {
+  upload.array('photos', 5)(req, res, (err) => {
     if (!err) return next();
 
     if (err.code === 'LIMIT_FILE_SIZE') {
       const sizeErr = new Error('Ukuran file melebihi batas maksimal 8 MB.');
       sizeErr.statusCode = 413;
       return next(sizeErr);
+    }
+
+    if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.name === 'MulterError') {
+      const fieldErr = new Error(
+        `Upload file tidak valid (${err.message}). Gunakan field "photos".`
+      );
+      fieldErr.statusCode = 400;
+      return next(fieldErr);
     }
 
     return next(err);
