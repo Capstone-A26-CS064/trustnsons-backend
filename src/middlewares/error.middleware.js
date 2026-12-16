@@ -9,7 +9,11 @@ const errorHandler = (err, req, res, next) => {
   }
 
   if (err.code === 'LIMIT_FILE_SIZE') {
-    return errorResponse(res, 400, 'Ukuran file maksimal 5MB');
+    return errorResponse(res, 413, 'Ukuran file melebihi batas maksimal 8 MB.');
+  }
+
+  if (err.name === 'MulterError') {
+    return errorResponse(res, 400, `Upload tidak valid: ${err.message}`);
   }
 
   if (err.type === 'entity.parse.failed') {
