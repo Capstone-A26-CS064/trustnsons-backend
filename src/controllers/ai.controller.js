@@ -57,20 +57,6 @@ const getFile = async (req, res, next) => {
   }
 };
 
-const generate = async (req, res, next) => {
-  try {
-    const result = await aiService.generateAndLogAi(req.body);
-    return successResponse(
-      res,
-      200,
-      'Permintaan AI berhasil diproses dan dicatat ke ai_logs.',
-      result
-    );
-  } catch (error) {
-    return next(error);
-  }
-};
-
 const logs = async (req, res, next) => {
   try {
     const data = await aiService.getAiLogs(req.query.limit);
@@ -100,7 +86,6 @@ module.exports = {
   mockups,
   salesSummary,
   getFile,
-  generate,
   logs,
   applyMockup,
 };

@@ -1,14 +1,14 @@
 const axios = require('axios');
 const FormData = require('form-data');
 const pool = require('../config/database');
+const productService = require('./product.service');
 
 const TIMEOUTS = {
-  sizeRecommendation: 70000,
+  sizeRecommendation: Number(process.env.FASTAPI_AI_TIMEOUT_MS) || 70000,
   providers: 15000,
-  mockups: 330000,
-  salesSummary: 70000,
+  mockups: Number(process.env.FASTAPI_AI_MOCKUP_TIMEOUT_MS) || 330000,
+  salesSummary: Number(process.env.FASTAPI_AI_TIMEOUT_MS) || 70000,
   files: 30000,
-  generate: 70000,
 };
 
 const getBaseUrl = () => {
@@ -18,7 +18,7 @@ const getBaseUrl = () => {
     err.statusCode = 503;
     throw err;
   }
-  return baseUrl.replace(/\/+$/, '');
+  return baseUrl.trim().replace(/\/+$/, '');
 };
 
 const buildHeaders = (extraHeaders = {}, requiresAuth = true) => {
@@ -64,7 +64,6 @@ const mapAiError = (error, timeoutMs) => {
       }
     }
 
-    // 401 dari layanan AI wajib diubah menjadi 502 ke frontend
     if (upstreamStatus === 401) {
       const authErr = new Error('Autentikasi ke layanan AI gagal.');
       authErr.statusCode = 502;
@@ -106,7 +105,6 @@ const requestFastApi = async ({
     maxRedirects: 5,
   });
 
-  // Pastikan X-API-Key tetap terbawa saat redirect 303
   client.interceptors.request.use((config) => {
     if (requiresAuth && process.env.FASTAPI_AI_API_KEY) {
       config.headers['X-API-Key'] = process.env.FASTAPI_AI_API_KEY;
@@ -143,10 +141,18 @@ const saveAiLog = async ({ featureType, inputPayload, outputPayload }) => {
 };
 
 const recommendSizeAndLog = async (payload) => {
+  const cleanPayload = {
+    ...(payload.lebar_dada_cm !== undefined ? { lebar_dada_cm: payload.lebar_dada_cm } : {}),
+    ...(payload.panjang_baju_cm !== undefined ? { panjang_baju_cm: payload.panjang_baju_cm } : {}),
+    ...(payload.tinggi_cm !== undefined ? { tinggi_cm: payload.tinggi_cm } : {}),
+    ...(payload.berat_kg !== undefined ? { berat_kg: payload.berat_kg } : {}),
+    fit_preference: payload.fit_preference || 'regular',
+  };
+
   const aiOutput = await requestFastApi({
     method: 'POST',
     path: '/v1/size-recommendation',
-    data: payload,
+    data: cleanPayload,
     timeoutMs: TIMEOUTS.sizeRecommendation,
     requiresAuth: true,
     extraHeaders: { 'Content-Type': 'application/json' },
@@ -154,7 +160,7 @@ const recommendSizeAndLog = async (payload) => {
 
   const savedLog = await saveAiLog({
     featureType: 'size_recommendation',
-    inputPayload: payload,
+    inputPayload: cleanPayload,
     outputPayload: aiOutput,
   });
 
@@ -172,13 +178,13 @@ const getProviders = async () =>
 const createMockupAndLog = async ({ files = [], fields = {} }) => {
   const form = new FormData();
   for (const file of files) {
-    form.append('files', file.buffer, {
+    form.append('photos', file.buffer, {
       filename: file.originalname,
       contentType: file.mimetype,
     });
   }
   for (const [key, val] of Object.entries(fields)) {
-    if (val !== undefined && val !== null) {
+    if (val !== undefined && val !== null && val !== '') {
       form.append(key, String(val));
     }
   }
@@ -206,17 +212,19 @@ const createMockupAndLog = async ({ files = [], fields = {} }) => {
 };
 
 const generateSalesSummaryAndLog = async (payload) => {
+  const rawItems = payload.transactions || payload.orders || [];
   const safePayload = {
-    ...(payload.date ? { date: payload.date } : {}),
-    orders: (payload.orders || []).map((item) => ({
+    date: payload.date || new Date().toISOString().slice(0, 10),
+    transactions: rawItems.map((item) => ({
       order_id: item.order_id,
-      waktu: item.waktu,
-      produk: item.produk,
-      varian: item.varian ?? null,
-      qty: item.qty,
-      harga: item.harga,
-      kanal: item.kanal ?? null,
+      time: item.time ?? item.waktu ?? '',
+      product: item.product ?? item.produk ?? '',
+      variant: item.variant ?? item.varian ?? null,
+      qty: Number(item.qty ?? 1),
+      unit_price: Number(item.unit_price ?? item.harga ?? 0),
+      channel: item.channel ?? item.kanal ?? 'Website',
     })),
+    ...(payload.previous_day ? { previous_day: payload.previous_day } : {}),
   };
 
   const aiOutput = await requestFastApi({
@@ -231,8 +239,8 @@ const generateSalesSummaryAndLog = async (payload) => {
   const savedLog = await saveAiLog({
     featureType: 'sales_summary',
     inputPayload: {
-      date: safePayload.date || null,
-      order_count: safePayload.orders.length,
+      date: safePayload.date,
+      transaction_count: safePayload.transactions.length,
     },
     outputPayload: aiOutput,
   });
@@ -248,35 +256,9 @@ const getMockupFile = async (filename) => {
     method: 'GET',
     path: `/files/${finalName}`,
     timeoutMs: TIMEOUTS.files,
-    requiresAuth: false, // /files/{nama} tidak butuh token
+    requiresAuth: false,
     responseType: 'arraybuffer',
   });
-};
-
-const generateAndLogAi = async (payload) => {
-  const inputSnapshot = {
-    feature_type: payload.feature_type,
-    prompt: payload.prompt,
-    product_id: payload.product_id ?? null,
-    options: payload.options || {},
-  };
-
-  const aiOutput = await requestFastApi({
-    method: 'POST',
-    path: process.env.FASTAPI_AI_GENERATE_PATH || '/generate',
-    data: inputSnapshot,
-    timeoutMs: TIMEOUTS.generate,
-    requiresAuth: true,
-    extraHeaders: { 'Content-Type': 'application/json' },
-  });
-
-  const savedLog = await saveAiLog({
-    featureType: payload.feature_type,
-    inputPayload: inputSnapshot,
-    outputPayload: aiOutput,
-  });
-
-  return { log: savedLog, ai_result: aiOutput };
 };
 
 const getAiLogs = async (limit = 20) => {
@@ -290,18 +272,14 @@ const getAiLogs = async (limit = 20) => {
   return res.rows;
 };
 
-const productService = require('./product.service');
-
 const normalizeMockupImageUrl = (rawUrl) => {
   const value = String(rawUrl || '').trim();
   if (!value) return value;
 
-  // Jika sudah URL penuh http/https, pakai langsung
   if (/^https?:\/\//i.test(value)) {
     return value;
   }
 
-  // Ambil nama file jika berupa path /files/xxx.png atau /api/v1/ai/files/xxx.png atau nama file saja
   const cleanPart = value.split('?')[0].split('/').pop() || '';
   const safeName = cleanPart.replace(/[^a-zA-Z0-9._-]/g, '');
   if (!safeName) {
@@ -354,7 +332,6 @@ module.exports = {
   createMockupAndLog,
   generateSalesSummaryAndLog,
   getMockupFile,
-  generateAndLogAi,
   getAiLogs,
   applyMockupToProduct,
 };
