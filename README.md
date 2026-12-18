@@ -1,37 +1,40 @@
 # Trust & Sons — Backend API
 
-Backend RESTful API untuk aplikasi e-commerce **Trust & Sons** (`Capstone-A26-CS064`). Layanan ini menangani autentikasi, manajemen katalog produk, pemrosesan pesanan, serta komunikasi dengan database dan layanan AI.
-
----
+Backend RESTful API untuk aplikasi e-commerce **Trust & Sons** (`Capstone-A26-CS064`). Layanan ini menangani autentikasi, manajemen katalog produk, pemrosesan pesanan (checkout web & manual admin), manajemen stok per varian ukuran, serta *gateway* ke layanan AI dengan pencatatan log ke database.
 
 ## Teknologi Utama
 
-- **Runtime & Framework:** Node.js, Express.js
-- **Database:** PostgreSQL (NeonDB)
-- **Keamanan & Middleware:** `helmet`, `cors`, autentikasi berbasis token (JWT)
-- **Deployment:** Vercel
-- **Layanan Terintegrasi:**
-  - **Frontend:** React + Vite (`https://trustnsons-frontend.vercel.app`)
-  - **AI Service:** FastAPI
-
----
+* **Runtime & Framework:** Node.js, Express.js
+* **Database:** PostgreSQL (NeonDB)
+* **Validasi & Keamanan:** Joi (schema validation), `helmet`, `cors`, autentikasi berbasis token (JWT)
+* **Deployment:** Vercel (prefix API `/api/v1`)
+* **Layanan Terintegrasi:**
+  * **Frontend:** React + Vite (`https://trustnsons.vercel.app`)
+  * **AI Service:** FastAPI (di-deploy di Modal, diautentikasi via `X-API-Key`)
 
 ## Struktur Direktori
 
 ```text
 trustnsons-backend/
 ├── src/
-│   └── routes/
-│       └── v1/
-│           └── index.js      # Registrasi endpoint utama API v1
+│   ├── config/
+│   │   └── database.js       # Pool koneksi PostgreSQL (NeonDB)
+│   ├── middleware/           # JWT auth, validasi Joi, error handler
+│   ├── routes/
+│   │   └── v1/
+│   │       ├── index.js      # Registrasi endpoint utama API v1 (/health, /auth, /products, /orders, /ai)
+│   │       ├── auth.routes.js
+│   │       ├── product.routes.js
+│   │       ├── order.routes.js
+│   │       └── ai.routes.js
+│   ├── services/             # Logika transaksi DB & gateway AI (ai.service.js)
+│   └── utils/                # Helper respons API (successResponse, dll.)
 ├── uploads/                  # Direktori penyimpanan sementara lokal (diabaikan Git)
 ├── .env.example              # Template variabel environment
 ├── .gitignore
 ├── package.json
 └── server.js                 # Entry point server Express & konfigurasi middleware
 ```
-
----
 
 ## Variabel Environment
 
@@ -41,13 +44,18 @@ Salin file `.env.example` menjadi `.env` di direktori root proyek, lalu sesuaika
 PORT=5000
 NODE_ENV=production
 DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
-FRONTEND_URL=https://trustnsons-frontend.vercel.app
+FRONTEND_URL=https://trustnsons.vercel.app
 JWT_SECRET=<your_jwt_secret>
+
+# Integrasi AI Service (FastAPI)
+FASTAPI_AI_URL=https://<your-modal-ai-service-url>
+FASTAPI_AI_API_KEY=<your_fastapi_ai_api_key>
+FASTAPI_AI_TIMEOUT_MS=50000000
+FASTAPI_AI_MOCKUP_TIMEOUT_MS=50000000
+BUSINESS_TIMEZONE=Asia/Makassar
 ```
 
 > **Catatan:** Jangan pernah menyertakan file `.env` atau kredensial asli ke dalam repositori Git. Pastikan `FRONTEND_URL` diisi tanpa garis miring (`/`) di bagian akhir.
-
----
 
 ## Instalasi & Menjalankan Secara Lokal
 
@@ -79,27 +87,53 @@ JWT_SECRET=<your_jwt_secret>
 
 Secara default, server lokal berjalan di `http://localhost:5000` dengan base path API `/api/v1`.
 
----
+## Manajemen Stok per Varian Ukuran & Pemotongan Stok
+
+* **Stok per Varian:** Ketersediaan stok dikelola terpisah pada tiap varian ukuran (misalnya `S`, `M`, `L`, `XL`) agar sinkron antara katalog, *checkout*, dan panel admin.
+* **Pemotongan Stok Atomik:** Saat pesanan dikonfirmasi **Lunas** (baik dari *checkout* pelanggan maupun pesanan manual admin), pengurangan stok dijalankan di dalam transaksi database atomik untuk mencegah *race condition* atau stok minus.
+* **Validasi Ketersediaan:** Permintaan/konfirmasi ditolak apabila jumlah pesanan melebihi stok varian ukuran yang tersedia.
+* **Contoh Skenario Uji:** Stok awal varian ukuran `M` = `3`, pelanggan memesan `2`, lalu admin mengonfirmasi pembayaran (`Lunas`) -> sisa stok otomatis menjadi `1`.
+
+## Alur Admin (Tambahan)
+
+Selain memproses pesanan dari *checkout* web/WhatsApp, endpoint admin (terproteksi JWT) mendukung alur operasional:
+
+1. **Pesanan Manual (`Catat Pesanan Baru`):** Merekap pesanan yang masuk dari WhatsApp atau DM secara langsung dengan pemilihan produk, varian ukuran, dan jumlah.
+2. **Input Ongkos Kirim:** Menetapkan kurir dan nominal ongkos kirim untuk menghitung total akhir tagihan.
+3. **Konfirmasi Pembayaran & Resi:** Memicu pemotongan stok atomik saat status menjadi `Lunas`, kemudian menyimpan nomor resi pengiriman dan memperbarui status hingga `Selesai`.
 
 ## Ringkasan Endpoint API (`/api/v1`)
 
 Seluruh endpoint REST API diakses melalui prefix `/api/v1`:
 
-| Modul | Base Path | Deskripsi |
-| :--- | :--- | :--- |
-| **Auth** | `/api/v1/auth` | Autentikasi login admin/pengguna dan validasi sesi |
-| **Products** | `/api/v1/products` | Pengambilan daftar produk, detail varian, dan pengelolaan katalog |
-| **Orders** | `/api/v1/orders` | Pembuatan pesanan, pengelolaan status pembayaran, dan integrasi alur WhatsApp |
+| Modul | Base Path / Endpoint | Akses | Deskripsi |
+| :--- | :--- | :--- | :--- |
+| **Health** | `GET /api/v1/health` | Publik | Cek status API v1, `server_time`, dan koneksi database (`db_time`) |
+| **Auth** | `/api/v1/auth` | Publik / Admin | Login admin/pengguna, registrasi pelanggan, dan validasi sesi JWT |
+| **Products** | `/api/v1/products` | Publik / Admin (JWT) | Daftar produk, detail varian ukuran, dan pengelolaan katalog/media |
+| **Orders** | `/api/v1/orders` | Pelanggan / Admin (JWT) | Checkout WhatsApp, pelacakan pesanan, pesanan manual, input ongkir, konfirmasi bayar, dan input resi |
+| **AI Gateway** | `/api/v1/ai` | Admin (JWT) | Penerusan permintaan ke layanan FastAPI dan pencatatan riwayat ke `ai_logs` |
 
----
+### Rincian Endpoint AI Gateway
 
-## Keamanan & Deployment
+| Method | Endpoint Backend | Forward ke FastAPI | Deskripsi |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/ai/providers` | `GET /v1/providers` | Mengambil daftar provider AI yang aktif |
+| `POST` | `/api/v1/ai/size-recommendation` | `POST /v1/size-recommendation` | Rekomendasi ukuran berdasarkan ukuran tubuh atau ukuran baju (`lebar_dada_cm`, `panjang_baju_cm`, `fit_preference`) |
+| `POST` | `/api/v1/ai/mockups` | `POST /v1/mockups` | Membuat mockup katalog (`multipart/form-data`, termasuk `view: "front" \| "back"`) |
+| `GET` | `/api/v1/ai/files/:filename` | `GET /files/:filename` | Mengambil aset gambar hasil mockup dari layanan AI |
+| `POST` | `/api/v1/ai/sales-summary` | `POST /v1/sales-summary` | Menghasilkan ringkasan penjualan harian (perhitungan di Python, narasi Gemini API + fallback templat) |
+| `GET` | `/api/v1/ai/logs` | — | Membaca riwayat pemanggilan AI dari tabel `ai_logs` |
+| `POST` | `/api/v1/ai/apply-mockup` | — | Menerapkan URL hasil mockup AI ke produk (`mockup` atau `back`) |
 
-- **HTTP Security Headers:** Menggunakan middleware `helmet` untuk mengamankan header respons HTTP.
-- **Kebijakan CORS:** Membatasi akses origin hanya ke domain frontend yang diizinkan (`FRONTEND_URL` pada produksi dan `http://localhost:5173` saat pengembangan).
-- **Auto-Deploy Vercel:** Setiap perubahan yang di-push ke branch `main` akan memicu proses build dan deployment otomatis di Vercel (`https://trustnsons-backend.vercel.app`). Jika terjadi perubahan pada **Environment Variables**, lakukan **Redeploy** manual agar konfigurasi terbaru diterapkan.
+## Keamanan, Validasi & Deployment
 
----
+* **Autentikasi JWT & Proteksi Layanan AI:** Endpoint privat/admin memvalidasi token JWT; pemanggilan ke FastAPI menyertakan `X-API-Key` (`FASTAPI_AI_API_KEY`) sehingga `/v1/*` menolak akses tanpa token (`401`).
+* **Validasi Skema (Joi):** Payload dan parameter divalidasi menggunakan Joi; input tidak valid atau foto tidak sesuai ditolak dengan pesan error yang jelas.
+* **HTTP Security Headers:** Menggunakan middleware `helmet`.
+* **Kebijakan CORS:** Membatasi origin ke `FRONTEND_URL` pada produksi dan `http://localhost:5173` pada pengembangan.
+* **Pencatatan Log AI (`ai_logs`):** Menyimpan jejak eksekusi layanan AI (status, provider, payload/referensi) untuk audit dan *debugging*.
+* **Auto-Deploy Vercel:** Push ke branch `main` memicu build/deploy otomatis di Vercel. Perubahan **Environment Variables** memerlukan **Redeploy** manual.
 
 ## Tim Pengembang
 
