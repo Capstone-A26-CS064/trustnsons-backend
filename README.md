@@ -11,6 +11,7 @@ Backend RESTful API untuk aplikasi e-commerce **Trust & Sons** (`Capstone-A26-CS
 * **Layanan Terintegrasi:**
   * **Frontend:** React + Vite (`https://trustnsons.vercel.app`)
   * **AI Service:** FastAPI (di-deploy di Modal, diautentikasi via `X-API-Key`)
+  * **Data Science Dashboard API:** FastAPI + Pandas di `trustnsons-data-science` (diautentikasi via `X-API-Key`)
 
 ## Struktur Direktori
 
@@ -53,6 +54,11 @@ FASTAPI_AI_API_KEY=<your_fastapi_ai_api_key>
 FASTAPI_AI_TIMEOUT_MS=50000000
 FASTAPI_AI_MOCKUP_TIMEOUT_MS=50000000
 BUSINESS_TIMEZONE=Asia/Makassar
+
+# Integrasi Data Science Dashboard API (FastAPI + Pandas di trustnsons-data-science)
+DS_API_URL=http://localhost:8001
+DS_API_KEY=<your_ds_api_key>
+DS_API_TIMEOUT_MS=30000
 ```
 
 > **Catatan:** Jangan pernah menyertakan file `.env` atau kredensial asli ke dalam repositori Git. Pastikan `FRONTEND_URL` diisi tanpa garis miring (`/`) di bagian akhir.
@@ -110,8 +116,8 @@ Seluruh endpoint REST API diakses melalui prefix `/api/v1`:
 | :--- | :--- | :--- | :--- |
 | **Health** | `GET /api/v1/health` | Publik | Cek status API v1, `server_time`, dan koneksi database (`db_time`) |
 | **Auth** | `/api/v1/auth` | Publik / Admin | Login admin/pengguna, registrasi pelanggan, dan validasi sesi JWT |
-| **Products** | `/api/v1/products` | Publik / Admin (JWT) | Daftar produk, detail varian ukuran, dan pengelolaan katalog/media |
-| **Orders** | `/api/v1/orders` | Pelanggan / Admin (JWT) | Checkout WhatsApp, pelacakan pesanan, pesanan manual, input ongkir, konfirmasi bayar, dan input resi |
+| **Products** | `/api/v1/products` | Publik / Admin (JWT) | Daftar produk, detail varian ukuran, pengelolaan katalog/media, serta `GET/PUT /api/v1/products/best-sellers` (pengaturan "Terlaris Bulan Ini" mode otomatis DS atau manual admin) |
+| **Orders** | `/api/v1/orders` | Pelanggan / Admin (JWT) | Checkout WhatsApp, pelacakan pesanan, pesanan manual, input ongkir, konfirmasi bayar, input resi, serta `GET /api/v1/orders/dashboard` (analitik per batch & per bulan dari Data Science API) |
 | **AI Gateway** | `/api/v1/ai` | Admin (JWT) | Penerusan permintaan ke layanan FastAPI dan pencatatan riwayat ke `ai_logs` |
 
 ### Rincian Endpoint AI Gateway
@@ -125,6 +131,14 @@ Seluruh endpoint REST API diakses melalui prefix `/api/v1`:
 | `POST` | `/api/v1/ai/sales-summary` | `POST /v1/sales-summary` | Menghasilkan ringkasan penjualan harian (perhitungan di Python, narasi Gemini API + fallback templat) |
 | `GET` | `/api/v1/ai/logs` | — | Membaca riwayat pemanggilan AI dari tabel `ai_logs` |
 | `POST` | `/api/v1/ai/apply-mockup` | — | Menerapkan URL hasil mockup AI ke produk (`mockup` atau `back`) |
+
+### Rincian Endpoint Data Science Gateway
+
+| Method | Endpoint Backend | Forward ke FastAPI DS | Deskripsi |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/orders/dashboard` | `POST /v1/dashboard/batch-analytics` | Analitik dashboard admin berbasis Pandas (mendukung `period_mode=batch\|month`, filter `batch`, `month`, `sizes`, `colors`, heatmap, dan tren) |
+| `GET` | `/api/v1/products/best-sellers` | `POST /v1/dashboard/best-sellers` | Mengambil 3 produk "Terlaris Bulan Ini" (otomatis dari analisis penjualan DS atau pilihan manual admin) |
+| `PUT` | `/api/v1/products/best-sellers` | `POST /v1/dashboard/best-sellers` | Admin (JWT) mengganti mode `auto` / `manual` dan memilih hingga 3 produk (tersimpan di tabel `store_settings`) |
 
 ## Keamanan, Validasi & Deployment
 

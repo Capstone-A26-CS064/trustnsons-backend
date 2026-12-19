@@ -54,4 +54,18 @@ const updateProductSchema = Joi.object({
   variants: Joi.array().items(variantItemSchema).min(1).optional(),
 });
 
-module.exports = { createProductSchema, updateProductSchema };
+const bestSellersConfigSchema = Joi.object({
+  mode: Joi.string().valid('auto', 'manual').required().messages({
+    'any.only': 'mode harus bernilai auto atau manual.',
+    'any.required': 'mode wajib diisi.',
+  }),
+  product_ids: Joi.array()
+    .items(Joi.number().integer().positive())
+    .max(3)
+    .default([])
+    .messages({
+      'array.max': 'Maksimal 3 produk dapat dipilih untuk Terlaris Bulan Ini.',
+    }),
+});
+
+module.exports = { createProductSchema, updateProductSchema, bestSellersConfigSchema };

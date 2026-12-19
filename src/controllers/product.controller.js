@@ -74,4 +74,27 @@ const destroy = async (req, res, next) => {
   }
 };
 
-module.exports = { index, show, store, update, destroy };
+const bestSellers = async (req, res, next) => {
+  try {
+    const data = await productService.getBestSellers();
+    return successResponse(res, 200, 'Produk terlaris berhasil diambil.', data);
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const updateBestSellers = async (req, res, next) => {
+  try {
+    const data = await productService.updateBestSellersConfig(req.body);
+    return successResponse(
+      res,
+      200,
+      'Pengaturan produk terlaris berhasil disimpan.',
+      data
+    );
+  } catch (error) {
+    return next(error);
+  }
+};
+
+module.exports = { index, show, store, update, destroy, bestSellers, updateBestSellers };

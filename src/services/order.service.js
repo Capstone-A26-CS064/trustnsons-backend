@@ -1,7 +1,5 @@
 const pool = require('../config/database');
-
-const SIZE_ORDER = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
-const UNPICKED_STATUSES = new Set(['PENDING', 'WAITING_PAYMENT']);
+const dsService = require('./ds.service');
 
 const PENDING_STATUSES = ['PENDING', 'WAITING_PAYMENT'];
 
@@ -14,17 +12,16 @@ const formatRupiah = (amount) =>
     maximumFractionDigits: 0,
   }).format(amount);
 
-const extractBatchNum = (batchName) => {
-  const match = String(batchName || '').match(/(\d+)/);
-  return match ? Number(match[1]) : 0;
+const formatDateId = (isoDate) => {
+  if (!isoDate) return '-';
+  const dt = new Date(isoDate);
+  if (Number.isNaN(dt.getTime())) return '-';
+  return dt.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 };
-
-const sizeOrderIndex = (size) => {
-  const idx = SIZE_ORDER.indexOf(String(size || '').toUpperCase());
-  return idx === -1 ? 99 : idx;
-};
-
-const round1 = (val) => Math.round((Number(val) || 0) * 10) / 10;
 
 const buildWhatsAppLink = (order, itemsDetail) => {
   const rawAdminPhone = (process.env.ADMIN_WHATSAPP_NUMBER || '6281234567890').replace(/\D/g, '');
@@ -462,14 +459,18 @@ const confirmOrderAndDeductStock = async (orderId) => {
   }
 };
 
-const getBatchDashboardData = async ({ batch = 'Semua Batch', sizes = null, colors = null } = {}) => {
-
+const getBatchDashboardData = async ({
+  periodMode = 'batch',
+  batch = 'Semua Batch',
+  month = 'Semua Bulan',
+  sizes = null,
+  colors = null,
+} = {}) => {
   const [rowsRes, stockedVariantsRes] = await Promise.all([
     pool.query(
       `SELECT o.id AS order_id,
               o.order_code,
               o.customer_name,
-              o.customer_phone,
               o.status AS order_status,
               o.payment_status,
               o.source,
@@ -478,7 +479,6 @@ const getBatchDashboardData = async ({ batch = 'Semua Batch', sizes = null, colo
               oi.unit_price,
               (oi.quantity * oi.unit_price) AS total_price,
               pv.size,
-              p.id AS product_id,
               p.name AS product_name,
               COALESCE(NULLIF(TRIM(p.batch_name), ''), 'Batch 1') AS batch,
               COALESCE(NULLIF(TRIM(oi.color), ''), NULLIF(TRIM(p.color), ''), 'Unknown') AS color
@@ -492,6 +492,7 @@ const getBatchDashboardData = async ({ batch = 'Semua Batch', sizes = null, colo
     pool.query(
       `SELECT pv.size,
               pv.stock,
+              p.name AS product_name,
               COALESCE(NULLIF(TRIM(p.batch_name), ''), 'Batch 1') AS batch,
               COALESCE(NULLIF(TRIM(p.color), ''), 'Unknown') AS color
        FROM product_variants pv
@@ -501,198 +502,43 @@ const getBatchDashboardData = async ({ batch = 'Semua Batch', sizes = null, colo
     ),
   ]);
 
-  const allRows = rowsRes.rows.map((r) => ({
-    ...r,
+  const rows = rowsRes.rows.map((r) => ({
+    order_id: r.order_code || String(r.order_id),
+    order_code: r.order_code || String(r.order_id),
+    created_at: r.created_at ? new Date(r.created_at).toISOString() : '',
+    date: formatDateId(r.created_at),
+    customer_name: r.customer_name || 'Pelanggan',
+    source: r.source || 'Website',
+    order_status: r.order_status || 'PENDING',
+    payment_status: r.payment_status || '',
+    product_name: r.product_name || 'Produk T&S',
+    batch: r.batch || 'Batch 1',
+    size: String(r.size || 'M').trim().toUpperCase(),
+    color: r.color || 'Unknown',
     quantity: Number(r.quantity) || 0,
     unit_price: Number(r.unit_price) || 0,
     total_price: Number(r.total_price) || 0,
-    batch_num: extractBatchNum(r.batch),
-    pickup_status: UNPICKED_STATUSES.has(r.order_status) ? 'Belum Diambil' : 'Diambil',
-    is_unpicked: UNPICKED_STATUSES.has(r.order_status),
   }));
 
-  const stockedVariants = stockedVariantsRes.rows
-    .map((v) => ({
-      batch: v.batch,
-      size: String(v.size || '').trim().toUpperCase(),
-      color: String(v.color || '').trim() || 'Unknown',
-      stock: Number(v.stock) || 0,
-    }))
-    .filter((v) => v.size && v.color.toLowerCase() !== 'unknown');
+  const stockedVariants = stockedVariantsRes.rows.map((v) => ({
+    batch: v.batch || 'Batch 1',
+    product_name: v.product_name || '',
+    size: String(v.size || '').trim().toUpperCase(),
+    color: v.color || 'Unknown',
+    stock: Number(v.stock) || 0,
+  }));
 
-  const batchesSorted = Array.from(new Set(allRows.map((r) => r.batch))).sort((a, b) => {
-    const diff = extractBatchNum(a) - extractBatchNum(b);
-    return diff !== 0 ? diff : a.localeCompare(b);
+  // Seluruh perhitungan analitik (KPI, BQ 1.1-2.2, heatmap, tren batch)
+  // dikerjakan oleh layanan Data Science (Pandas) melalui REST API.
+  return dsService.computeBatchAnalytics({
+    rows,
+    stocked_variants: stockedVariants,
+    period_mode: periodMode,
+    batch,
+    month,
+    sizes,
+    colors,
   });
-
-  const activeBatchesSet = new Set(batchesSorted);
-  const relevantStocked = stockedVariants.filter((v) => activeBatchesSet.has(v.batch));
-
-  const availableSizes = Array.from(
-    new Set([
-      ...allRows.map((r) => r.size),
-      ...relevantStocked.map((v) => v.size),
-    ].filter(Boolean))
-  ).sort((a, b) => sizeOrderIndex(a) - sizeOrderIndex(b));
-
-  const availableColors = Array.from(
-    new Set([
-      ...allRows.map((r) => r.color),
-      ...relevantStocked.map((v) => v.color),
-    ].filter(Boolean))
-  ).sort();
-
-  const sizeSet = Array.isArray(sizes) && sizes.length > 0 ? new Set(sizes) : null;
-  const colorSet = Array.isArray(colors) && colors.length > 0 ? new Set(colors) : null;
-
-  const sizeColorFiltered = allRows.filter(
-    (r) => (!sizeSet || sizeSet.has(r.size)) && (!colorSet || colorSet.has(r.color))
-  );
-
-  const filtered =
-    batch && batch !== 'Semua Batch'
-      ? sizeColorFiltered.filter((r) => r.batch === batch)
-      : sizeColorFiltered;
-
-  const filteredStocked = relevantStocked.filter(
-    (v) =>
-      (!sizeSet || sizeSet.has(v.size)) &&
-      (!colorSet || colorSet.has(v.color)) &&
-      (!batch || batch === 'Semua Batch' || v.batch === batch)
-  );
-
-  const totalRevenue = filtered.reduce((sum, r) => sum + r.total_price, 0);
-  const totalPcs = filtered.reduce((sum, r) => sum + r.quantity, 0);
-  const uniqueCustomers = new Set(
-    filtered.map((r) => String(r.customer_name || '').trim().toLowerCase()).filter(Boolean)
-  ).size;
-  const avgPrice = totalPcs > 0 ? Math.round(totalRevenue / totalPcs) : 0;
-
-  let prevBatchName = null;
-  let revenueDelta = null;
-  let pcsDelta = null;
-  if (batch && batch !== 'Semua Batch') {
-    const idx = batchesSorted.indexOf(batch);
-    if (idx > 0) {
-      prevBatchName = batchesSorted[idx - 1];
-      const prevRows = sizeColorFiltered.filter((r) => r.batch === prevBatchName);
-      revenueDelta = totalRevenue - prevRows.reduce((sum, r) => sum + r.total_price, 0);
-      pcsDelta = totalPcs - prevRows.reduce((sum, r) => sum + r.quantity, 0);
-    }
-  }
-
-  // BQ 1.1 & 1.2: Ukuran & Pengambilan
-  const sizeMap = new Map();
-  for (const r of filtered) {
-    const entry = sizeMap.get(r.size) || { size: r.size, quantity: 0, belum_diambil: 0 };
-    entry.quantity += r.quantity;
-    if (r.is_unpicked) entry.belum_diambil += r.quantity;
-    sizeMap.set(r.size, entry);
-  }
-
-  const sizeDistribution = [...sizeMap.values()]
-    .map((entry) => ({
-      size: entry.size,
-      quantity: entry.quantity,
-      pct: totalPcs > 0 ? round1((entry.quantity / totalPcs) * 100) : 0,
-      belum_diambil: entry.belum_diambil,
-      pct_belum_diambil: entry.quantity > 0 ? round1((entry.belum_diambil / entry.quantity) * 100) : 0,
-    }))
-    .sort((a, b) => sizeOrderIndex(a.size) - sizeOrderIndex(b.size));
-
-  // BQ 2.1: Warna
-  const colorMap = new Map();
-  for (const r of filtered) {
-    colorMap.set(r.color, (colorMap.get(r.color) || 0) + r.quantity);
-  }
-  const colorDistribution = [...colorMap.entries()]
-    .map(([color, quantity]) => ({
-      color,
-      quantity,
-      pct: totalPcs > 0 ? round1((quantity / totalPcs) * 100) : 0,
-    }))
-    .sort((a, b) => b.quantity - a.quantity);
-
-  // BQ 2.2: Kombinasi ukuran & warna (sertakan juga varian berstok > 0 yang terjual 0 pcs)
-  const comboMap = new Map();
-  for (const v of filteredStocked) {
-    const key = `${v.size}|||${v.color}`;
-    if (!comboMap.has(key)) comboMap.set(key, 0);
-  }
-  for (const r of filtered) {
-    if (String(r.color).toLowerCase() === 'unknown') continue;
-    const key = `${r.size}|||${r.color}`;
-    comboMap.set(key, (comboMap.get(key) || 0) + r.quantity);
-  }
-
-  const combinations = [...comboMap.entries()]
-    .map(([key, quantity]) => {
-      const [size, color] = key.split('|||');
-      return {
-        size,
-        color,
-        quantity,
-        pct: totalPcs > 0 ? round1((quantity / totalPcs) * 100) : 0,
-      };
-    })
-    .sort((a, b) => a.quantity - b.quantity || sizeOrderIndex(a.size) - sizeOrderIndex(b.size));
-
-  const minComboQty = combinations.length > 0 ? combinations[0].quantity : null;
-  const maxComboQty =
-    combinations.length > 0 ? combinations[combinations.length - 1].quantity : null;
-  const hasEnoughComboVariation =
-    combinations.length >= 2 && minComboQty !== null && minComboQty < maxComboQty;
-  const lowestCombos = hasEnoughComboVariation
-    ? combinations.filter((c) => c.quantity === minComboQty).slice(0, 5)
-    : [];
-
-  // Tren antar batch
-  const batchMap = new Map();
-  for (const r of sizeColorFiltered) {
-    const entry = batchMap.get(r.batch) || {
-      batch: r.batch,
-      batch_num: r.batch_num,
-      total_pcs: 0,
-      total_revenue: 0,
-      buyers: new Set(),
-    };
-    entry.total_pcs += r.quantity;
-    entry.total_revenue += r.total_price;
-    if (r.customer_name) entry.buyers.add(String(r.customer_name).trim().toLowerCase());
-    batchMap.set(r.batch, entry);
-  }
-
-  const batchSummary = [...batchMap.values()]
-    .sort((a, b) => a.batch_num - b.batch_num || a.batch.localeCompare(b.batch))
-    .map(({ batch: bName, total_pcs, total_revenue, buyers }) => ({
-      batch: bName,
-      total_pcs,
-      total_revenue,
-      unique_buyers: buyers.size,
-    }));
-
-  return {
-    selected_batch: batch,
-    batches: batchesSorted,
-    available_sizes: availableSizes,
-    available_colors: availableColors,
-    kpis: {
-      total_revenue: totalRevenue,
-      total_pcs: totalPcs,
-      unique_customers: uniqueCustomers,
-      avg_price: avgPrice,
-      prev_batch: prevBatchName,
-      revenue_delta: revenueDelta,
-      pcs_delta: pcsDelta,
-    },
-    size_distribution: sizeDistribution,
-    color_distribution: colorDistribution,
-    combinations,
-    has_enough_combo_variation: hasEnoughComboVariation,
-    lowest_combos: lowestCombos,
-    batch_summary: batchSummary,
-    transactions: filtered,
-  };
 };
 
 module.exports = {

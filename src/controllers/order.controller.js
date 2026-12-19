@@ -25,22 +25,32 @@ const lookup = async (req, res, next) => {
 
 const dashboard = async (req, res, next) => {
   try {
+    const periodMode = req.query.period_mode === 'month' ? 'month' : 'batch';
     const batch = req.query.batch ? String(req.query.batch) : 'Semua Batch';
-    const sizes = req.query.sizes
-      ? String(req.query.sizes)
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : null;
-    const colors = req.query.colors
-      ? String(req.query.colors)
-          .split(',')
-          .map((c) => c.trim())
-          .filter(Boolean)
-      : null;
+    const month = req.query.month ? String(req.query.month) : 'Semua Bulan';
+    const sizes =
+      req.query.sizes !== undefined
+        ? String(req.query.sizes)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : null;
+    const colors =
+      req.query.colors !== undefined
+        ? String(req.query.colors)
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean)
+        : null;
 
-    const data = await orderService.getBatchDashboardData({ batch, sizes, colors });
-    return successResponse(res, 200, 'Data dasbor penjualan per batch berhasil diambil.', data);
+    const data = await orderService.getBatchDashboardData({
+      periodMode,
+      batch,
+      month,
+      sizes,
+      colors,
+    });
+    return successResponse(res, 200, 'Data dasbor penjualan berhasil diambil.', data);
   } catch (error) {
     return next(error);
   }
