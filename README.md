@@ -1,17 +1,17 @@
 # Trust & Sons — Backend API
 
-Backend RESTful API untuk aplikasi e-commerce **Trust & Sons** (`Capstone-A26-CS064`). Layanan ini menangani autentikasi, manajemen katalog produk, pemrosesan pesanan (checkout web & manual admin), manajemen stok per varian ukuran, serta *gateway* ke layanan AI dengan pencatatan log ke database.
+Backend RESTful API untuk aplikasi e-commerce **Trust & Sons** (`Capstone-A26-CS064`). Layanan ini menangani autentikasi, manajemen katalog produk, pemrosesan pesanan (checkout web & manual admin), manajemen stok per varian ukuran, serta *gateway* ke layanan AI dan Data Science dengan pencatatan log ke database.
 
 ## Teknologi Utama
 
-* **Runtime & Framework:** Node.js, Express.js
-* **Database:** PostgreSQL (NeonDB)
-* **Validasi & Keamanan:** Joi (schema validation), `helmet`, `cors`, autentikasi berbasis token (JWT)
-* **Deployment:** Vercel (prefix API `/api/v1`)
-* **Layanan Terintegrasi:**
-  * **Frontend:** React + Vite (`https://trustnsons.vercel.app`)
-  * **AI Service:** FastAPI (di-deploy di Modal, diautentikasi via `X-API-Key`)
-  * **Data Science Dashboard API:** FastAPI + Pandas di `trustnsons-data-science` (diautentikasi via `X-API-Key`)
+- **Runtime & Framework:** Node.js, Express.js
+- **Database:** PostgreSQL (NeonDB)
+- **Validasi & Keamanan:** Joi (schema validation), `helmet`, `cors`, autentikasi berbasis token (JWT)
+- **Deployment:** Vercel (prefix API `/api/v1`)
+- **Layanan Terintegrasi:**
+  - **Frontend:** React + Vite (`https://trustnsons.vercel.app`)
+  - **AI Service:** FastAPI (di-deploy di Modal, diautentikasi via `X-API-Key`)
+  - **Data Science Dashboard API:** FastAPI + Pandas v1.1.0 (`pandas 3.1.2`) di Modal (`https://mrasyid18--trustnsons-ds.us-east.modal.run`, diautentikasi via `X-API-Key`)
 
 ## Struktur Direktori
 
@@ -39,7 +39,7 @@ trustnsons-backend/
 
 ## Variabel Environment
 
-Salin file `.env.example` menjadi `.env` di direktori root proyek, lalu sesuaikan nilainya. Pada environment produksi di Vercel, tambahkan variabel yang sama melalui **Settings → Environment Variables**:
+Salin file `.env.example` menjadi `.env` di direktori root proyek, lalu sesuaikan nilainya. Pada environment produksi di Vercel, tambahkan variabel yang sama melalui **Settings → Environment Variables** lalu klik **Redeploy**:
 
 ```env
 PORT=5000
@@ -48,16 +48,16 @@ DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
 FRONTEND_URL=https://trustnsons.vercel.app
 JWT_SECRET=<your_jwt_secret>
 
-# Integrasi AI Service (FastAPI)
-FASTAPI_AI_URL=https://<your-modal-ai-service-url>
+# Integrasi AI Service (FastAPI di Modal)
+FASTAPI_AI_URL=https://yakhansa--trustnsons-ai.us-east.modal.run
 FASTAPI_AI_API_KEY=<your_fastapi_ai_api_key>
 FASTAPI_AI_TIMEOUT_MS=50000000
 FASTAPI_AI_MOCKUP_TIMEOUT_MS=50000000
 BUSINESS_TIMEZONE=Asia/Makassar
 
-# Integrasi Data Science Dashboard API (FastAPI + Pandas di trustnsons-data-science)
-DS_API_URL=http://localhost:8001
-DS_API_KEY=<your_ds_api_key>
+# Integrasi Data Science Dashboard API (FastAPI + Pandas di Modal)
+DS_API_URL=https://mrasyid18--trustnsons-ds.us-east.modal.run
+DS_API_KEY=<token_yang_kamu_isi_di_Secret_trustnsons-ds>
 DS_API_TIMEOUT_MS=30000
 ```
 
@@ -80,7 +80,7 @@ DS_API_TIMEOUT_MS=30000
    ```bash
    cp .env.example .env
    ```
-   Isi seluruh variabel environment yang dibutuhkan di dalam file `.env`.
+   Isi seluruh variabel environment yang dibutuhkan di dalam file `.env` (untuk uji lokal DS API bisa memakai `http://localhost:8001` jika menjalankan layanan lokal, atau langsung URL Modal di atas).
 
 4. **Jalankan server pengembangan**
    ```bash
@@ -95,10 +95,10 @@ Secara default, server lokal berjalan di `http://localhost:5000` dengan base pat
 
 ## Manajemen Stok per Varian Ukuran & Pemotongan Stok
 
-* **Stok per Varian:** Ketersediaan stok dikelola terpisah pada tiap varian ukuran (misalnya `S`, `M`, `L`, `XL`) agar sinkron antara katalog, *checkout*, dan panel admin.
-* **Pemotongan Stok Atomik:** Saat pesanan dikonfirmasi **Lunas** (baik dari *checkout* pelanggan maupun pesanan manual admin), pengurangan stok dijalankan di dalam transaksi database atomik untuk mencegah *race condition* atau stok minus.
-* **Validasi Ketersediaan:** Permintaan/konfirmasi ditolak apabila jumlah pesanan melebihi stok varian ukuran yang tersedia.
-* **Contoh Skenario Uji:** Stok awal varian ukuran `M` = `3`, pelanggan memesan `2`, lalu admin mengonfirmasi pembayaran (`Lunas`) -> sisa stok otomatis menjadi `1`.
+- **Stok per Varian:** Ketersediaan stok dikelola terpisah pada tiap varian ukuran (misalnya `S`, `M`, `L`, `XL`) agar sinkron antara katalog, *checkout*, dan panel admin.
+- **Pemotongan Stok Atomik:** Saat pesanan dikonfirmasi **Lunas** (baik dari *checkout* pelanggan maupun pesanan manual admin), pengurangan stok dijalankan di dalam transaksi database atomik untuk mencegah *race condition* atau stok minus.
+- **Validasi Ketersediaan:** Permintaan/konfirmasi ditolak apabila jumlah pesanan melebihi stok varian ukuran yang tersedia.
+- **Contoh Skenario Uji:** Stok awal varian ukuran `M` = `3`, pelanggan memesan `2`, lalu admin mengonfirmasi pembayaran (`Lunas`) -> sisa stok otomatis menjadi `1`.
 
 ## Alur Admin (Tambahan)
 
@@ -142,12 +142,18 @@ Seluruh endpoint REST API diakses melalui prefix `/api/v1`:
 
 ## Keamanan, Validasi & Deployment
 
-* **Autentikasi JWT & Proteksi Layanan AI:** Endpoint privat/admin memvalidasi token JWT; pemanggilan ke FastAPI menyertakan `X-API-Key` (`FASTAPI_AI_API_KEY`) sehingga `/v1/*` menolak akses tanpa token (`401`).
-* **Validasi Skema (Joi):** Payload dan parameter divalidasi menggunakan Joi; input tidak valid atau foto tidak sesuai ditolak dengan pesan error yang jelas.
-* **HTTP Security Headers:** Menggunakan middleware `helmet`.
-* **Kebijakan CORS:** Membatasi origin ke `FRONTEND_URL` pada produksi dan `http://localhost:5173` pada pengembangan.
-* **Pencatatan Log AI (`ai_logs`):** Menyimpan jejak eksekusi layanan AI (status, provider, payload/referensi) untuk audit dan *debugging*.
-* **Auto-Deploy Vercel:** Push ke branch `main` memicu build/deploy otomatis di Vercel. Perubahan **Environment Variables** memerlukan **Redeploy** manual.
+- **Autentikasi JWT & Proteksi Layanan AI/DS:** Endpoint privat/admin memvalidasi token JWT; pemanggilan ke FastAPI AI menyertakan `X-API-Key` (`FASTAPI_AI_API_KEY`) dan ke FastAPI DS menyertakan `X-API-Key` (`DS_API_KEY`) sehingga endpoint terproteksi menolak akses tanpa token (`401`).
+- **Validasi Skema (Joi):** Payload dan parameter divalidasi menggunakan Joi; input tidak valid atau foto tidak sesuai ditolak dengan pesan error yang jelas.
+- **HTTP Security Headers:** Menggunakan middleware `helmet`.
+- **Kebijakan CORS:** Membatasi origin ke `FRONTEND_URL` pada produksi dan `http://localhost:5173` pada pengembangan.
+- **Pencatatan Log AI (`ai_logs`):** Menyimpan jejak eksekusi layanan AI (status, provider, payload/referensi) untuk audit dan *debugging*.
+- **Auto-Deploy Vercel:** Push ke branch `main` memicu build/deploy otomatis di Vercel. Perubahan **Environment Variables** memerlukan **Redeploy** manual.
+
+## Verifikasi Setelah Pasang (Untuk Teman Pemegang Vercel)
+
+1. Pastikan perubahan kode di repo backend, frontend, dan layanan terkait sudah di-push ke GitHub.
+2. Tambahkan `DS_API_URL`, `DS_API_KEY`, dan `DS_API_TIMEOUT_MS` di Vercel → `trustnsons-backend` → **Settings → Environment Variables**, lalu klik **Redeploy**.
+3. Cek `GET /api/v1/health`, lalu buka `https://trustnsons.vercel.app` dan verifikasi **Dashboard Admin** (mode Batch/Bulan, grafik, *heatmap*) serta pengaturan **Terlaris Bulan Ini**.
 
 ## Tim Pengembang
 
